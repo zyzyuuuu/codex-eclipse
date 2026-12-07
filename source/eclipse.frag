@@ -2,10 +2,16 @@
 
 uniform vec2 resolution;
 uniform float time;
+uniform float orbitPhase;
+uniform sampler2D frontDistance;
+uniform sampler2D turnDistance;
+uniform sampler2D intermediateDistance;
+uniform sampler2D orbitWarp;
 uniform sampler2D portrait;
 uniform sampler2D portraitShut;
 uniform sampler2D pilotHover;
 uniform sampler2D pilotTurn;
+uniform sampler2D pilotIntermediate;
 uniform sampler2D pilotReach;
 uniform sampler2D eclipse;
 uniform sampler2D palmShot;
@@ -135,29 +141,27 @@ const int KEY_COUNT = 17;
 const float cueTime[KEY_COUNT]=float[KEY_COUNT](
     .93,1.06,1.22,1.42,1.67,1.93,2.36,2.70,2.91,3.12,3.32,3.53,3.72,3.92,4.12,4.32,4.60
 );
-const vec4 cue[KEY_COUNT]=vec4[KEY_COUNT](
-    vec4(.505,1.339,3.18,0.), vec4(.505,1.123,2.46,0.),
-    vec4(.505,.828,1.51,0.), vec4(.506,.671,1.012,0.),
-    vec4(.510,.608,.743,0.), vec4(.509,.583,.618,0.),
-    vec4(.506,.579,.606,0.), vec4(.504,.574,.607,.035),
-    vec4(.497,.563,.662,.44), vec4(.505,.552,.808,1.015),
-    vec4(.504,.539,1.012,1.65), vec4(.503,.541,1.212,2.19),
-    vec4(.508,.531,1.158,2.78), vec4(.513,.524,1.143,3.45),
-    vec4(.521,.533,1.212,3.93), vec4(.502,.573,1.439,4.),
-    vec4(.450,.699,1.558,4.)
+const vec3 cue[KEY_COUNT]=vec3[KEY_COUNT](
+    vec3(.505,1.339,3.18), vec3(.505,1.123,2.46),
+    vec3(.505,.828,1.51), vec3(.506,.671,1.012),
+    vec3(.510,.608,.743), vec3(.509,.583,.618),
+    vec3(.506,.579,.606), vec3(.504,.574,.607),
+    vec3(.497,.563,.662), vec3(.505,.552,.808),
+    vec3(.504,.539,1.012), vec3(.503,.541,1.212),
+    vec3(.508,.531,1.158), vec3(.513,.524,1.143),
+    vec3(.521,.533,1.212), vec3(.502,.573,1.439),
+    vec3(.450,.699,1.558)
 );
-vec4 cameraCue(float t) {
+vec3 cameraCue(float t) {
     for(int i=0;i<KEY_COUNT-1;i++) {
         if (t>cueTime[i+1]) continue;
         int prior=max(0,i-1), next=min(KEY_COUNT-1,i+2);
         float width=cueTime[i+1]-cueTime[i];
         float u=clamp((t-cueTime[i])/width,0.,1.);
         float v=u*u, w=v*u;
-        vec4 m=(cue[i+1]-cue[prior]) * width / (cueTime[i+1]-cueTime[prior]);
-        vec4 n=(cue[next]-cue[i]) * width / (cueTime[next]-cueTime[i]);
-        vec4 q=(2.*w-3.*v+1.)*cue[i]+(w-2.*v+u)*m+(-2.*w+3.*v)*cue[i+1]+(w-v)*n;
-        q.w=clamp(q.w,cue[i].w,cue[i+1].w);
-        return q;
+        vec3 m=(cue[i+1]-cue[prior]) * width / (cueTime[i+1]-cueTime[prior]);
+        vec3 n=(cue[next]-cue[i]) * width / (cueTime[next]-cueTime[i]);
+        return (2.*w-3.*v+1.)*cue[i]+(w-2.*v+u)*m+(-2.*w+3.*v)*cue[i+1]+(w-v)*n;
     }
     return cue[KEY_COUNT-1];
 }
@@ -191,29 +195,79 @@ vec4 reachPose(vec2 uv,float motion) {
     return mix(texture(pilotHover,down),texture(pilotReach,up),blend);
 }
 
-vec4 hovering(vec2 p,vec2 center,float height,float bank,int face,float offset,float raise,float t) {
+vec4 idlePose(vec2 p,vec2 center,float height,float bank,float raise,float t) {
     vec2 d=rot(metric(p-center),-bank)/height;
     vec2 c=vec2(.50,.411);
-    float aspect=.748;
-    if(face==1) { c=vec2(.545,.415); aspect=1.; }
-    if(face==2) { c=vec2(.507,.414); aspect=1.; }
-    if(face==3) { c=vec2(.365,.415); aspect=1.; }
-    vec2 uv=vec2(d.x/aspect,d.y)+c;
-
+    vec2 uv=vec2(d.x/.748,d.y)+c;
     float wind=ramp(.46,.93,uv.y);
     float wing=ramp(.20,.46,abs(uv.x-c.x))*(1.-ramp(.41,.59,uv.y));
     float folded=1.-ramp(1.36,2.41,t);
-    uv.x=c.x+(uv.x-c.x)*(1.+.24*folded*wing+.054*abs(offset));
-    uv.y+=wing*(.020*sin(t*4.67+uv.x*7.4)-.023*folded) + .016*offset*(uv.x-c.x);
-    uv.x+=.019*wind*sin(t*5.2-uv.y*9.)+.024*offset*(uv.y-.40);
-
-    if(face==0) {
-        if(!validUV(uv)) return vec4(0.);
-        return reachPose(uv,raise);
-    }
+    uv.x=c.x+(uv.x-c.x)*(1.+.24*folded*wing);
+    uv.y+=wing*(.020*sin(t*4.67+uv.x*7.4)-.023*folded);
+    uv.x+=.019*wind*sin(t*5.2-uv.y*9.);
     if(!validUV(uv)) return vec4(0.);
-    vec2 atlas=vec2((uv.x+float(face-1))/3.,uv.y);
+    return reachPose(uv,raise);
+}
+
+vec2 frameCoordinates(vec2 local,int view) {
+    if(view==1) return local/vec2(.734,1.)+vec2(.630,.415);
+    if(view==2) return local+vec2(.545,.415);
+    if(view==3) return local/vec2(.734,1.)+vec2(.541,.415);
+    if(view==4) return local+vec2(.507,.414);
+    if(view==5) return local/vec2(.734,1.)+vec2(.458,.415);
+    if(view==6) return local+vec2(.365,.415);
+    if(view==7) return local/vec2(.734,1.)+vec2(.365,.415);
+    return local/vec2(.748,1.)+vec2(.50,.411);
+}
+
+vec4 sampleView(vec2 local,int view,out float edge) {
+    vec2 uv=frameCoordinates(local,view);
+    if(!validUV(uv)) {
+        edge=-.085;
+        return vec4(0.);
+    }
+    if(view==0) {
+        edge=texture(frontDistance,uv).r;
+        return texture(pilotHover,uv);
+    }
+    if(view%2==1) {
+        vec2 diagonal=vec2((uv.x+float((view-1)/2))/4.,uv.y);
+        edge=texture(intermediateDistance,diagonal).r;
+        return texture(pilotIntermediate,diagonal);
+    }
+    vec2 atlas=vec2((uv.x+float(view/2-1))/3.,uv.y);
+    edge=texture(turnDistance,atlas).r;
     return texture(pilotTurn,atlas);
+}
+
+vec4 continuousTurn(vec2 p,vec2 center,float h,float bank,float phase,float t) {
+    vec2 local=rot(metric(p-center),-bank)/h;
+    vec2 domain=(local-vec2(-.69,-.53))/vec2(1.38,1.19);
+    if(!validUV(domain)) return vec4(0.);
+    vec4 warp=texture(orbitWarp,domain);
+    int primary=int(floor(phase))%8;
+    float k=fract(phase);
+    float blend=ease(k);
+
+    float wind=ramp(.12,.54,local.y);
+    vec2 airflow=vec2(.011*wind*sin(t*5.2-(local.y+.411)*9.),
+        .012*ramp(.17,.42,abs(local.x))*(1.-ramp(-.14,.14,local.y))*sin(t*5.0+local.x*8.1));
+    float edgeA, edgeB;
+    vec4 a=sampleView(warp.xy+airflow,primary,edgeA);
+    vec4 b=sampleView(warp.zw+airflow,(primary+1)%8,edgeB);
+    float equalEdge = edgeB-edgeA + .090*(2.*blend-1.);
+    float material = smoothstep(-.014,.014,equalEdge);
+    material = mix(blend,material,4.*blend*(1.-blend));
+    float amountA=a.a*(1.-material);
+    float amountB=b.a*material;
+    float coverage=amountA+amountB;
+    vec3 color=(a.rgb*amountA+b.rgb*amountB)/max(coverage,.001);
+    float distance=mix(edgeA,edgeB,blend)+.010*sin(PI*blend);
+    float falloff=.0017+.00062/h;
+    float silhouette=smoothstep(-falloff,falloff,distance);
+    float alpha=silhouette*smoothstep(.007,.20,coverage);
+
+    return vec4(color,alpha);
 }
 
 vec3 backgroundArc(vec2 p,vec2 center,float radius,float flatten,float angle,float power,float t) {
@@ -245,10 +299,8 @@ vec4 passingRail(vec2 p,float t,float start,float span,float direction,float til
 }
 
 vec3 stagedAction(vec2 p,float t) {
-    vec4 shot=cameraCue(t);
-    float az=shot.w*PI*.5;
-    float turn=fract(shot.w);
-    int angle=int(floor(shot.w))%4;
+    vec3 shot=cameraCue(t);
+    float az=orbitPhase*PI*.25;
     float bank=.069*sin(az-.25);
     float incoming=ramp(3.90,4.57,t);
     Camera cam=followCamera(az,shot.z,t);
@@ -266,12 +318,15 @@ vec3 stagedAction(vec2 p,float t) {
     c+=backgroundArc(p,vec2(.50,.52),.799,.29,-.15+.21*sin(az-.3),.44+.31*rings,t+.74);
     c+=backgroundArc(p,vec2(.51,.51),.66,.72,.11*sin(az),.45*rings,t-1.1);
 
-    float raise=ramp(3.83,4.33,t);
-    vec4 a=hovering(p,shot.xy,shot.z,bank,angle,turn,raise,t);
-    vec4 b=hovering(p,shot.xy,shot.z,bank,(angle+1)%4,turn-1.,raise,t);
-    float cross=clamp(.5+.12*(p.x-.5)+.11*(p.y-.5),.34,.65);
+    float raise=ramp(4.11,4.43,t);
     float shade=1.-.17*gauss(t-3.52,.33);
-    c=mix(mix(c,a.rgb*shade,a.a),mix(c,b.rgb*shade,b.a),ramp(cross-.042,cross+.042,turn));
+    vec4 actor;
+    if(orbitPhase<=0. || orbitPhase>=8.) {
+        actor=idlePose(p,shot.xy,shot.z,bank,raise,t);
+    } else {
+        actor=continuousTurn(p,shot.xy,shot.z,bank,orbitPhase,t);
+    }
+    c=mix(c,actor.rgb*shade,actor.a);
     c+=track(ray,cam,-.56,1.36,.39,t,true)*.71;
     c+=debris(p,cam,t,true)*(.78-.39*incoming);
 
@@ -365,8 +420,6 @@ void main() {
         }
     } else if(t<4.71) {
         c=stagedAction(p,t);
-        if(t>2.77 && t<4.01)
-            c=mix(c,stagedAction(p,t-.011),.32);
         if(t>4.54) {
             float overlap=ramp(4.54,4.71,t);
             c=mix(c,gravityShot(p,t),overlap);
@@ -376,7 +429,7 @@ void main() {
         c=gravityShot(p,t);
     }
     float vignette=1.-.27*pow(length((p-.5)*vec2(1.15,.94))/.74,2.);
-    float grain=(hash(floor(gl_FragCoord.xy)+floor(t*48.)*.217)-.5)*.011;
+    float grain=(hash(floor(gl_FragCoord.xy)+floor(t*60.)*.217)-.5)*.011;
     c=max(vec3(0.),c*vignette+grain*(1.-ramp(8.45,8.91,t)));
     c=c/(1.+.12*c);
     outputColor=vec4(c,1.);

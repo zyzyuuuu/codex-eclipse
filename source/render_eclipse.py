@@ -8,9 +8,10 @@ from pathlib import Path
 import moderngl
 import numpy as np
 from PIL import Image
+from orbit_mesh import TurnMesh, phase
 
 ROOT = Path(__file__).resolve().parents[1]
-FPS = 48
+FPS = 60
 SECONDS = 9.85
 RATE = 48000
 
@@ -112,6 +113,7 @@ class Film:
             "portraitShut": "portrait-shut",
             "pilotHover": "pilot-hover",
             "pilotTurn": "pilot-turn",
+            "pilotIntermediate": "pilot-intermediate",
             "pilotReach": "pilot-reach",
             "eclipse": "eclipse",
             "palmShot": "palmShot",
@@ -126,22 +128,30 @@ class Film:
             texture.use(unit)
             self.program[name] = unit
             self.layers.append(texture)
+        self.turn = TurnMesh.prepare(self.context, ROOT / "art", moderngl)
+        self.program["frontDistance"] = 8
+        self.program["turnDistance"] = 9
+        self.program["orbitWarp"] = 10
+        self.program["intermediateDistance"] = 11
         print(self.context.info["GL_RENDERER"], flush=True)
 
     def frame(self, second):
         self.program["time"] = second
+        angle = phase(second)
+        self.program["orbitPhase"] = angle
+        self.turn.update(angle)
         self.quad.render(vertices=3)
         return self.framebuffer.read(components=3, alignment=1)
 
     def review(self, folder):
-        times = (.23, .60, 1.07, 1.38, 1.95, 2.79, 3.15, 3.55, 3.82, 4.11, 4.44, 4.89)
+        times = (2.73, 2.82, 2.91, 3.00, 3.09, 3.18, 3.27, 3.36, 3.45, 3.54, 3.63, 3.72, 3.81, 3.90, 3.99, 4.08)
         width, height = self.size
-        sheet = Image.new("RGB",(width*2, height*6),(4,4,7))
+        sheet = Image.new("RGB",(width*2, height*8),(4,4,7))
         for i, second in enumerate(times):
             frame = Image.frombytes("RGB", self.size, self.frame(second))
             frame = frame.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
             sheet.paste(frame, (i%2*width, i//2*height))
-        sheet.save(folder / "choreography-final.jpg", quality=91)
+        sheet.save(folder / "smooth-turn-v2.jpg", quality=91)
 
     def encode(self, ffmpeg, output, audio):
         cmd = [str(ffmpeg), "-n", "-hide_banner", "-loglevel", "error", "-f", "rawvideo",
