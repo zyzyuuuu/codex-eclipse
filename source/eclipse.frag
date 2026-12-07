@@ -3,7 +3,10 @@
 uniform vec2 resolution;
 uniform float time;
 uniform sampler2D portrait;
-uniform sampler2D pilotDive;
+uniform sampler2D portraitShut;
+uniform sampler2D pilotHover;
+uniform sampler2D pilotTurn;
+uniform sampler2D pilotReach;
 uniform sampler2D eclipse;
 uniform sampler2D palmShot;
 out vec4 outputColor;
@@ -47,11 +50,20 @@ vec3 dust(vec2 p,float t,float scale) {
 }
 
 vec3 firstLook(vec2 p,float t) {
-    vec2 anchor=vec2(.65,.39);
-    vec2 uv=anchor+(p-anchor)/(1.045+.105*ramp(0.,1.,t))+vec2(.018*t,-.009);
-    vec3 c=texture(portrait,uv).rgb;
-    c*=ramp(.015,.28,t)*(.78+.22*ramp(.27,.84,t));
-    c+=GOLD*flare(p,vec2(.651,.385),.16)*gauss(t-.64,.16)*.27;
+    float opened=ramp(.325,.49,t);
+    float zoom=mix(4.36,4.06,ramp(.51,.88,t));
+    vec2 iris=vec2(.649,.384);
+    vec2 uv=iris+(p-vec2(.503,.533))/zoom+vec2(.002*sin(t*3.),.0012);
+    float horizontal=(uv.x-iris.x)/.063;
+    float curve=.396-.021*opened*(1.-.42*horizontal*horizontal);
+    float lid=1.-ramp(curve-.007,curve+.007,uv.y);
+    float edit=gauss(horizontal,1.13)*gauss(uv.y-iris.y,.044);
+    vec3 closed=texture(portraitShut,uv).rgb;
+    vec3 open=texture(portrait,uv).rgb;
+    float blend=mix(opened,clamp(opened*1.55-.25*lid,0.,1.),edit);
+    vec3 c=mix(closed,open,blend)*(.76+.22*ramp(.09,.48,t));
+    c*=ramp(.0,.11,t);
+    c+=GOLD*flare(p,vec2(.497,.529),.27)*gauss(t-.44,.089)*.51;
     return c;
 }
 
@@ -117,162 +129,161 @@ vec3 debris(vec2 p,Camera cam,float t,bool front) {
     return c;
 }
 
-vec3 pilotPath(float t) {
-    float glide=ramp(1.14,4.55,t);
-    float dive=ramp(2.36,3.74,t)*(1.-ramp(4.08,4.91,t));
-    return vec3(.63-1.16*glide+.17*sin(t*1.24), .68-.55*glide-.48*dive,
-        .61+.52*glide);
-}
-
-Camera flightCamera(float t,vec3 pilotPosition) {
-    float travel=ramp(.98,4.65,t);
-    float duck=ramp(2.46,3.51,t)*(1.-ramp(3.77,4.74,t));
-    float roll=.27*ramp(1.77,2.94,t)-.40*ramp(2.99,3.91,t)+.13*ramp(4.07,5.17,t);
-    float pulse=gauss(t-3.38,.28);
-    vec3 eye=vec3(-1.19+1.13*travel+.29*sin(PI*travel),
-        .86-.53*travel-.80*duck, 7.82-5.04*travel);
-    vec3 point=mix(vec3(.02,.32,.15),pilotPosition-vec3(.23,.10,0.),ramp(1.47,4.20,t));
-    point+=vec3(.04*sin(t*26.),.039*cos(t*23.),0.)*pulse;
-    vec3 aim=normalize(point-eye);
-    vec3 right=normalize(cross(aim,vec3(0.,1.,0.)));
-    vec3 up=cross(right,aim);
-    return Camera(eye,aim,cos(roll)*right+sin(roll)*up,-sin(roll)*right+cos(roll)*up,1.53);
-}
-
-vec2 rotateArt(vec2 uv,vec2 hinge,float angle) {
-    vec2 pixels=(uv-hinge)*vec2(1.5,1.);
-    return hinge + rot(pixels,angle)/vec2(1.5,1.);
-}
-
-vec4 flyPose(vec2 p,vec2 center,float height,float roll,float t) {
-    vec2 span=vec2(height*1.5,height);
-    vec2 uv=rot(metric(p-center),-roll)/span+vec2(.323,.566);
-    float strain=ramp(2.26,3.34,t)*(1.-ramp(3.63,4.29,t));
-    float recover=ramp(3.51,4.87,t);
-    float stroke=sin((t-1.0)*4.5);
-    float wingNear=ramp(.38,.73,uv.x)*(1.-ramp(.42,.51,uv.y));
-    float wingFar=(1.-ramp(.42,.61,uv.x))*(1.-ramp(.22,.33,uv.y));
-    vec2 right=rotateArt(uv,vec2(.406,.415),
-        (.18*stroke+.28*strain-.095*recover)*wingNear);
-    vec2 left=rotateArt(right,vec2(.224,.236),
-        (-.15*stroke-.13*strain+.074*recover)*wingFar);
-
-    float cloth=ramp(.46,.83,uv.x)*ramp(.43,.59,uv.y)*(1.-ramp(.70,.89,uv.y));
-    float tail=ramp(.59,.91,uv.x)*ramp(.63,.79,uv.y);
-    left.y+=cloth*(.053*sin(6.7*t+uv.x*8.5)-.067*strain);
-    left.y+=tail*.061*sin(4.2*t-uv.x*6.);
-    float hand=(1.-ramp(.20,.32,uv.x))*ramp(.386,.49,uv.y)*(1.-ramp(.77,.86,uv.y));
-    float tuck=(.21+.31*strain)*(1.-recover);
-    vec2 posed=rotateArt(left,vec2(.279,.545),-tuck*hand);
-    posed.x-=hand*(.036+.034*strain)*(1.-recover);
-    float trailingLeg=ramp(.49,.67,uv.x)*ramp(.68,.82,uv.y);
-    posed=rotateArt(posed,vec2(.458,.659),(.20*strain-.098*recover)*trailingLeg);
-    if(!validUV(posed)) return vec4(0.);
-    vec4 painted=texture(pilotDive,posed);
-    float passing=ramp(3.27,3.53,t)*(1.-ramp(3.73,4.03,t));
-    float outerWing=ramp(.52,.76,posed.x)*(1.-ramp(.39,.47,posed.y));
-    painted.a*=1.-passing*outerWing*.83;
-    return painted;
-}
-
-vec3 gate(vec3 ray,Camera cam,float z,float radius,float tilt,float phase) {
-    if(cam.eye.z<=z || ray.z>-.01) return vec3(0.);
-    float depth=(z-cam.eye.z)/ray.z;
-    if(depth>.0 && depth<.065) return vec3(0.);
-    vec3 hit=cam.eye+ray*depth;
-    vec2 xy=rot(hit.xy-vec2(-.18,.23),tilt);
-    xy.y/=.76;
-    float a=atan(xy.y,xy.x), d=length(xy)-radius;
-    float facet=fract((a+phase)*12./TAU);
-    float section=ramp(.02,.055,facet)*(1.-ramp(.88,.95,facet));
-    float shift=.22+.78*pow(max(0.,cos(a-.32-time*1.1)),3.);
-    vec3 base=vec3(.086,.045,.035)*line(d,.062)*section;
-    base+=GOLD*line(d-.041,.008)*shift*section;
-    base+=COPPER*line(d+.043,.011)*(.45+.4*shift)*section;
-    base+=COPPER*gauss(d,.089)*(.072+.28*shift);
-    base+=WHITE*line(sin(a*55.),.13)*line(d+.077,.018)*.28*section;
-    return base;
-}
-
-vec3 sparksInDepth(vec2 p,Camera cam,float t) {
-    vec3 c=vec3(0.);
-    for(int i=0;i<21;i++) {
-        float id=float(i);
-        float s=hash(vec2(id,50.2));
-        float theta=id*2.39996+t*(.12+s*.12);
-        float radius=1.12+.74*s;
-        vec3 where=vec3(radius*cos(theta)-.29,radius*sin(theta)*.72+.13,1.47+5.*hash(vec2(id,21.5)));
-        vec3 point=projectPoint(where,cam);
-        if(point.z<.26 || point.z>5.4) continue;
-        float size=(.012+.065*s)*cam.zoom/point.z;
-        vec2 q=rot(metric(p-point.xy),theta-t*.67)/size;
-        float facets=abs(q.x+.4*q.y)*.79+abs(q.y)*1.28;
-        float silhouette=1.-smoothstep(.96,1.06,facets);
-        float gleam=line(facets-1.,.17)*(.38+.52*s);
-        vec3 side=mix(vec3(.074,.045,.040),vec3(.56,.27,.117),ramp(-.58,.50,q.x));
-        c+=(side*silhouette+GOLD*gleam+COPPER*gauss(facets,1.55)*.12)*ramp(.25,.76,point.z);
+// Screen-space torso, projected body height and camera quarter-turns
+// measured against the reference storyboard at the specified timestamps.
+const int KEY_COUNT = 17;
+const float cueTime[KEY_COUNT]=float[KEY_COUNT](
+    .93,1.06,1.22,1.42,1.67,1.93,2.36,2.70,2.91,3.12,3.32,3.53,3.72,3.92,4.12,4.32,4.60
+);
+const vec4 cue[KEY_COUNT]=vec4[KEY_COUNT](
+    vec4(.505,1.339,3.18,0.), vec4(.505,1.123,2.46,0.),
+    vec4(.505,.828,1.51,0.), vec4(.506,.671,1.012,0.),
+    vec4(.510,.608,.743,0.), vec4(.509,.583,.618,0.),
+    vec4(.506,.579,.606,0.), vec4(.504,.574,.607,.035),
+    vec4(.497,.563,.662,.44), vec4(.505,.552,.808,1.015),
+    vec4(.504,.539,1.012,1.65), vec4(.503,.541,1.212,2.19),
+    vec4(.508,.531,1.158,2.78), vec4(.513,.524,1.143,3.45),
+    vec4(.521,.533,1.212,3.93), vec4(.502,.573,1.439,4.),
+    vec4(.450,.699,1.558,4.)
+);
+vec4 cameraCue(float t) {
+    for(int i=0;i<KEY_COUNT-1;i++) {
+        if (t>cueTime[i+1]) continue;
+        int prior=max(0,i-1), next=min(KEY_COUNT-1,i+2);
+        float width=cueTime[i+1]-cueTime[i];
+        float u=clamp((t-cueTime[i])/width,0.,1.);
+        float v=u*u, w=v*u;
+        vec4 m=(cue[i+1]-cue[prior]) * width / (cueTime[i+1]-cueTime[prior]);
+        vec4 n=(cue[next]-cue[i]) * width / (cueTime[next]-cueTime[i]);
+        vec4 q=(2.*w-3.*v+1.)*cue[i]+(w-2.*v+u)*m+(-2.*w+3.*v)*cue[i+1]+(w-v)*n;
+        q.w=clamp(q.w,cue[i].w,cue[i+1].w);
+        return q;
     }
-    return c;
+    return cue[KEY_COUNT-1];
 }
 
-vec4 passingWing(vec2 p,float t) {
-    float pass=clamp((t-3.08)/1.01,0.,1.);
-    float q=ramp(.0,1.,pass);
-    float visible=ramp(.12,.28,pass)*(1.-ramp(.67,.96,pass));
-    vec2 center=mix(vec2(1.19,.15),vec2(-.35,.85),q);
-    float scale=mix(.66,2.53,ramp(.0,.78,pass));
-    vec2 region=rot(metric(p-center),.42-.72*q)/vec2(scale*1.5,scale)+vec2(.72,.28);
-    float crop=ramp(.458,.554,region.x)*(1.-ramp(.442,.485,region.y));
-    if(!validUV(region) || crop<=0. || visible<=0.) return vec4(0.);
-    vec4 wing=texture(pilotDive,region);
-    vec3 ink=wing.rgb*vec3(.28,.22,.19)+COPPER*wing.rgb*.16;
-    return vec4(ink,wing.a*crop*visible);
+Camera followCamera(float az,float height,float t) {
+    float r=mix(7.0,3.22,ramp(.69,1.28,height));
+    float pitch=.19+.94*gauss(t-3.57,.52);
+    vec3 eye=vec3(sin(az)*r,pitch,cos(az)*r);
+    vec3 forward=normalize(vec3(0.,.01,0.)-eye);
+    vec3 side=normalize(cross(forward,vec3(0.,1.,0.)));
+    vec3 up=cross(side,forward);
+    float bank=.123*sin(az-.28);
+    return Camera(eye,forward,cos(bank)*side+sin(bank)*up,-sin(bank)*side+cos(bank)*up,1.47);
 }
 
-vec3 flightShot(vec2 p,float t) {
-    float travel=ramp(.98,4.65,t);
-    float align=ramp(4.62,5.28,t);
-    vec3 actor=pilotPath(t);
-    Camera cam=flightCamera(t,actor);
+vec4 reachPose(vec2 uv,float motion) {
+    if(motion<=0.) return texture(pilotHover,uv);
+    if(motion>=1.) return texture(pilotReach,uv);
+    vec2 handDown=vec2(.275,.454), handUp=vec2(.223,.290);
+    vec2 elbowDown=vec2(.350,.356), elbowUp=vec2(.344,.282);
+    vec2 hand=mix(handDown,handUp,motion)+vec2(-.038,.019)*sin(PI*motion);
+    vec2 elbow=mix(elbowDown,elbowUp,motion);
+    float influence=gauss(length((uv-hand)*vec2(.86,1.)),.098);
+    float bend=gauss(length((uv-elbow)*vec2(.88,1.)),.073)*(1.-influence);
+    vec2 reference=uv-hand;
+    vec2 downDetail=rot(reference,-.93*motion)*mix(vec2(1.),vec2(.68,.88),motion);
+    vec2 upDetail=rot(reference,.93*(1.-motion))*mix(vec2(1.43,1.13),vec2(1.),motion);
+    vec2 down=uv+(handDown-hand+downDetail-reference)*influence+(elbowDown-elbow)*bend;
+    vec2 up=uv+(handUp-hand+upDetail-reference)*influence+(elbowUp-elbow)*bend;
+    float blend=mix(motion,ramp(.33,.67,motion),max(influence,bend));
+    return mix(texture(pilotHover,down),texture(pilotReach,up),blend);
+}
+
+vec4 hovering(vec2 p,vec2 center,float height,float bank,int face,float offset,float raise,float t) {
+    vec2 d=rot(metric(p-center),-bank)/height;
+    vec2 c=vec2(.50,.411);
+    float aspect=.748;
+    if(face==1) { c=vec2(.545,.415); aspect=1.; }
+    if(face==2) { c=vec2(.507,.414); aspect=1.; }
+    if(face==3) { c=vec2(.365,.415); aspect=1.; }
+    vec2 uv=vec2(d.x/aspect,d.y)+c;
+
+    float wind=ramp(.46,.93,uv.y);
+    float wing=ramp(.20,.46,abs(uv.x-c.x))*(1.-ramp(.41,.59,uv.y));
+    float folded=1.-ramp(1.36,2.41,t);
+    uv.x=c.x+(uv.x-c.x)*(1.+.24*folded*wing+.054*abs(offset));
+    uv.y+=wing*(.020*sin(t*4.67+uv.x*7.4)-.023*folded) + .016*offset*(uv.x-c.x);
+    uv.x+=.019*wind*sin(t*5.2-uv.y*9.)+.024*offset*(uv.y-.40);
+
+    if(face==0) {
+        if(!validUV(uv)) return vec4(0.);
+        return reachPose(uv,raise);
+    }
+    if(!validUV(uv)) return vec4(0.);
+    vec2 atlas=vec2((uv.x+float(face-1))/3.,uv.y);
+    return texture(pilotTurn,atlas);
+}
+
+vec3 backgroundArc(vec2 p,vec2 center,float radius,float flatten,float angle,float power,float t) {
+    vec2 d=rot(metric(p-center),angle);
+    d.y/=flatten;
+    float r=length(d);
+    float a=atan(d.y,d.x);
+    float sections=.65+.35*pow(.52+.48*cos(a*3.+t),7.);
+    float x=r-radius;
+    vec3 rail=vec3(.37,.122,.056)*gauss(x,.031);
+    rail+=GOLD*line(x-.016,.0035)*sections;
+    rail+=COPPER*line(x+.018,.004)*.74;
+    rail+=WHITE*line(x-.018,.0015)*.54*pow(max(0.,cos(a+t*1.4)),5.);
+    return rail*power;
+}
+
+vec4 passingRail(vec2 p,float t,float start,float span,float direction,float tilt) {
+    float phase=(t-start)/span;
+    if(phase<=0.||phase>=1.) return vec4(0.);
+    float sway=ramp(.0,1.,phase);
+    float centerY=mix(-.48,1.48,direction>0. ? sway : 1.-sway);
+    float d=p.y-centerY+(p.x-.50)*tilt + .085*(p.x-.50)*(p.x-.50);
+    float width=(.035+.081*gauss(phase-.49,.22));
+    float core=gauss(d,width*.58);
+    float edges=line(d-width*.68,.008)+line(d+width*.68,.007);
+    float stage=ramp(.03,.21,phase)*(1.-ramp(.77,1.,phase));
+    vec3 glass=mix(vec3(.15,.073,.051),vec3(.56,.23,.10),core)+GOLD*edges*.64;
+    return vec4(glass,(core*.67+edges*.37)*stage);
+}
+
+vec3 stagedAction(vec2 p,float t) {
+    vec4 shot=cameraCue(t);
+    float az=shot.w*PI*.5;
+    float turn=fract(shot.w);
+    int angle=int(floor(shot.w))%4;
+    float bank=.069*sin(az-.25);
+    float incoming=ramp(3.90,4.57,t);
+    Camera cam=followCamera(az,shot.z,t);
     vec3 ray=rayFor(p,cam);
+    vec2 bg=rot(metric(p-.5),.162*sin(az*.91)) / vec2(ASPECT,1.);
+    float room=1.04+.16*min(2.3,shot.z);
+    bg=bg/room + vec2(.478+.073*sin(az),.472+.043*sin(az*.53));
+    vec3 c=texture(eclipse,bg).rgb*(.73+.10*cos(az+.28));
+    c+=dust(p,t,25.)*.28+dust(p+vec2(.27,.06),t*.53,14.)*.22;
+    c+=track(ray,cam,-.56,1.36,.39,t,false)+track(ray,cam,.51,1.14,-.65,t,false);
+    c+=debris(p,cam,t,false)*.61;
 
-    float skyRoll=.105*sin(2.5*PI*travel);
-    vec2 bg=rot(metric(p-.5),skyRoll)/vec2(ASPECT,1.);
-    bg=bg/(1.14+.15*travel) + vec2(.47+.089*sin(PI*travel),.473-.05*travel);
-    vec3 c=texture(eclipse,bg).rgb*(.81-.15*travel);
-    c+=dust(p,t,27.)*.29 + dust(p+vec2(.23,.05),t*.54,12.)*.25;
-    c+=track(ray,cam,-.64,1.34,.2,t,false)+track(ray,cam,.57,1.17,-.45,t,false);
-    c+=gate(ray,cam,.85,1.09,-.24,.12)*.73;
-    c+=debris(p,cam,t,false)*.63;
+    float rings=ramp(1.23,2.59,t);
+    c+=backgroundArc(p,vec2(.51,.48),.556,.37,.19+.22*sin(az+.4),.37+.41*rings,t);
+    c+=backgroundArc(p,vec2(.50,.52),.799,.29,-.15+.21*sin(az-.3),.44+.31*rings,t+.74);
+    c+=backgroundArc(p,vec2(.51,.51),.66,.72,.11*sin(az),.45*rings,t-1.1);
 
-    vec3 head=projectPoint(actor,cam);
-    vec2 center=head.xy;
-    float height=clamp(1.90/head.z,.28,.90);
-    float bank=.11-.58*ramp(1.72,3.09,t)+.55*ramp(3.38,4.73,t);
-    float closeBank=ramp(4.31,5.18,t);
-    height=mix(height,1.03,closeBank);
-    vec2 anchor=vec2(.323,.566);
-    vec2 handDelta=rot((vec2(.125,.599)-anchor)*vec2(height*1.50,height),bank)/vec2(ASPECT,1.);
-    center=mix(center,vec2(.251,.545)-handDelta,align);
-    vec4 pilot=flyPose(p,center,height,bank,t);
-    float sunlight=.85+.26*ramp(3.46,4.36,t);
-    c=mix(c,pilot.rgb*vec3(1.07,.98,.89)*sunlight,pilot.a);
+    float raise=ramp(3.83,4.33,t);
+    vec4 a=hovering(p,shot.xy,shot.z,bank,angle,turn,raise,t);
+    vec4 b=hovering(p,shot.xy,shot.z,bank,(angle+1)%4,turn-1.,raise,t);
+    float cross=clamp(.5+.12*(p.x-.5)+.11*(p.y-.5),.34,.65);
+    float shade=1.-.17*gauss(t-3.52,.33);
+    c=mix(mix(c,a.rgb*shade,a.a),mix(c,b.rgb*shade,b.a),ramp(cross-.042,cross+.042,turn));
+    c+=track(ray,cam,-.56,1.36,.39,t,true)*.71;
+    c+=debris(p,cam,t,true)*(.78-.39*incoming);
 
-    c+=track(ray,cam,-.64,1.34,.2,t,true)*.82;
-    c+=gate(ray,cam,4.43,1.03,.30,-.10);
-    c+=gate(ray,cam,5.67,1.02,-.12,.08)*.67;
-    c+=sparksInDepth(p,cam,t)*(.86-.47*align);
+    vec4 railA=passingRail(p,t,2.58,.49,1.,-.34);
+    vec4 railB=passingRail(p,t,2.97,.50,-1.,.28);
+    vec4 railC=passingRail(p,t,3.36,.52,1.,-.50);
+    c=mix(c,railA.rgb,railA.a);
+    c=mix(c,railB.rgb,railB.a);
+    c=mix(c,railC.rgb,railC.a*.83);
 
-    vec4 wing=passingWing(p,t);
-    c=mix(c,wing.rgb,wing.a);
-    float streak=gauss(t-3.47,.30);
-    float distance=length(metric(p-vec2(.53,.48)));
-    c+=COPPER*streak*ramp(.31,1.04,distance)*.22*dust(p,t*2.,8.);
-
-    float ignition=ramp(4.49,5.26,t);
-    vec2 palm=center+handDelta;
-    c+=GOLD*flare(p,palm,.34)*ignition*.68;
-    c+=COPPER*gauss(length(metric(p-palm)),.071)*ignition*.36;
+    vec2 palm=shot.xy+rot((vec2(.223,.290)-vec2(.50,.411))*vec2(shot.z*.748,shot.z),bank)/vec2(ASPECT,1.);
+    c+=GOLD*flare(p,palm,.29)*ramp(4.25,4.61,t)*.58;
     return c;
 }
 
@@ -312,6 +323,8 @@ vec3 gravityShot(vec2 p,float t) {
     vec2 bent=rot(d,deflect*1.36/max(.27,r*2.8));
     bent-=d/r*deflect*max(.28,1.-gulp);
     vec2 uv=anchor + bent/vec2(ASPECT,1.)/zoom + vec2(.017*(1.-approach),.027*(1.-kindle));
+    float extend=(1.-ramp(4.47,5.12,t))*gauss(uv.x-.21,.24)*gauss(uv.y-.56,.31);
+    uv+=extend*vec2(-.070,.042);
     vec3 c=texture(palmShot,uv).rgb*(.93-.23*approach)*shutter;
     c+=dust(p+.15,t,16.)*.27*shutter;
 
@@ -343,16 +356,22 @@ void main() {
     vec2 p=vec2(gl_FragCoord.x/resolution.x,1.-gl_FragCoord.y/resolution.y);
     float t=time;
     vec3 c;
-    if(t<1.18) {
+    if(t<1.036) {
         c=firstLook(p,t);
-        if(t>.81) {
-            float shutter=ramp(.81,1.15,t);
-            float edge=shutter*1.45-.24-dot(p,vec2(.54,.47));
-            c=mix(c,flightShot(p,t),ramp(-.04,.04,edge));
-            c+=COPPER*gauss(edge,.052)*gauss(t-.98,.15)*.28;
+        if(t>.923) {
+            float reveal=ramp(.923,1.036,t);
+            c=mix(c,stagedAction(p,t),reveal);
+            c+=COPPER*gauss(t-.970,.049)*.112;
         }
-    } else if(t<5.28) {
-        c=flightShot(p,t);
+    } else if(t<4.71) {
+        c=stagedAction(p,t);
+        if(t>2.77 && t<4.01)
+            c=mix(c,stagedAction(p,t-.011),.32);
+        if(t>4.54) {
+            float overlap=ramp(4.54,4.71,t);
+            c=mix(c,gravityShot(p,t),overlap);
+            c+=GOLD*flare(p,vec2(.272,.53),.39)*gauss(t-4.59,.060)*.44;
+        }
     } else {
         c=gravityShot(p,t);
     }
