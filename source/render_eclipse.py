@@ -8,7 +8,8 @@ from pathlib import Path
 import moderngl
 import numpy as np
 from PIL import Image
-from orbit_mesh import TurnMesh, phase
+from orbit_mesh import phase
+from pilot_views import PilotViews
 
 ROOT = Path(__file__).resolve().parents[1]
 FPS = 60
@@ -112,8 +113,6 @@ class Film:
             "portrait": "portrait",
             "portraitShut": "portrait-shut",
             "pilotHover": "pilot-hover",
-            "pilotTurn": "pilot-turn",
-            "pilotIntermediate": "pilot-intermediate",
             "pilotReach": "pilot-reach",
             "eclipse": "eclipse",
             "palmShot": "palmShot",
@@ -128,18 +127,20 @@ class Film:
             texture.use(unit)
             self.program[name] = unit
             self.layers.append(texture)
-        self.turn = TurnMesh.prepare(self.context, ROOT / "art", moderngl)
-        self.program["frontDistance"] = 8
-        self.program["turnDistance"] = 9
-        self.program["orbitWarp"] = 10
-        self.program["intermediateDistance"] = 11
+        self.avatar = PilotViews(self.context, ROOT / "art")
+        self.program["turnPaintA"] = 8
+        self.program["turnPaintB"] = 9
+        self.program["orbitReprojection"] = 10
+        self.program["pilotBody"] = 11
         print(self.context.info["GL_RENDERER"], flush=True)
 
     def frame(self, second):
         self.program["time"] = second
         angle = phase(second)
         self.program["orbitPhase"] = angle
-        self.turn.update(angle)
+        if 2.65 < second < 4.19:
+            self.avatar.update(angle)
+        self.framebuffer.use()
         self.quad.render(vertices=3)
         return self.framebuffer.read(components=3, alignment=1)
 
@@ -151,7 +152,7 @@ class Film:
             frame = Image.frombytes("RGB", self.size, self.frame(second))
             frame = frame.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
             sheet.paste(frame, (i%2*width, i//2*height))
-        sheet.save(folder / "smooth-turn-v2.jpg", quality=91)
+        sheet.save(folder / "continuous-final.jpg", quality=91)
 
     def encode(self, ffmpeg, output, audio):
         cmd = [str(ffmpeg), "-n", "-hide_banner", "-loglevel", "error", "-f", "rawvideo",

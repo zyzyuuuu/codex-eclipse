@@ -3,15 +3,13 @@
 uniform vec2 resolution;
 uniform float time;
 uniform float orbitPhase;
-uniform sampler2D frontDistance;
-uniform sampler2D turnDistance;
-uniform sampler2D intermediateDistance;
-uniform sampler2D orbitWarp;
+uniform sampler2D turnPaintA;
+uniform sampler2D turnPaintB;
+uniform sampler2D orbitReprojection;
+uniform sampler3D pilotBody;
 uniform sampler2D portrait;
 uniform sampler2D portraitShut;
 uniform sampler2D pilotHover;
-uniform sampler2D pilotTurn;
-uniform sampler2D pilotIntermediate;
 uniform sampler2D pilotReach;
 uniform sampler2D eclipse;
 uniform sampler2D palmShot;
@@ -209,65 +207,75 @@ vec4 idlePose(vec2 p,vec2 center,float height,float bank,float raise,float t) {
     return reachPose(uv,raise);
 }
 
-vec2 frameCoordinates(vec2 local,int view) {
-    if(view==1) return local/vec2(.734,1.)+vec2(.630,.415);
-    if(view==2) return local+vec2(.545,.415);
-    if(view==3) return local/vec2(.734,1.)+vec2(.541,.415);
-    if(view==4) return local+vec2(.507,.414);
-    if(view==5) return local/vec2(.734,1.)+vec2(.458,.415);
-    if(view==6) return local+vec2(.365,.415);
-    if(view==7) return local/vec2(.734,1.)+vec2(.365,.415);
-    return local/vec2(.748,1.)+vec2(.50,.411);
+const vec3 VOLUME_START=vec3(-.57,-.46,-.57);
+const vec3 VOLUME_SPAN=vec3(1.14,1.08,1.14);
+
+float atSurface(vec3 point) {
+    float wings=ramp(.16,.42,abs(point.x))*(1.-ramp(-.04,.14,point.y));
+    float wind=ramp(.10,.51,point.y)*ramp(.09,.27,abs(point.x));
+    point.y+=.012*wings*sin(time*4.85+point.x*5.);
+    point.z+=.011*wind*sin(time*5.2+point.y*7.4);
+    vec3 uv=(point-VOLUME_START)/VOLUME_SPAN;
+    if(any(lessThan(uv,vec3(0.))) || any(greaterThan(uv,vec3(1.))))
+        return -.11;
+    return texture(pilotBody,uv).r;
 }
 
-vec4 sampleView(vec2 local,int view,out float edge) {
-    vec2 uv=frameCoordinates(local,view);
-    if(!validUV(uv)) {
-        edge=-.085;
-        return vec4(0.);
+vec4 volumetricSkin(vec2 local,vec3 fabric,float angle) {
+    if(local.y<-.46 || local.y>.62 || abs(local.x)>.64) return vec4(0.);
+    vec2 side=vec2(cos(angle),sin(angle));
+    vec3 eye=vec3(-side.y,0.,side.x);
+    vec3 origin=vec3(side.x*local.x,local.y,side.y*local.x);
+    float traveled=0.;
+    float closest=-.10;
+    vec3 point=origin;
+    for(int i=0;i<100;i++){
+        point=origin+eye*(.80-traveled);
+        float d=atSurface(point);
+        closest=max(closest,d);
+        if(d>-.0007) break;
+        traveled+=max(.006,-d*.76);
+        if(traveled>1.61) break;
     }
-    if(view==0) {
-        edge=texture(frontDistance,uv).r;
-        return texture(pilotHover,uv);
-    }
-    if(view%2==1) {
-        vec2 diagonal=vec2((uv.x+float((view-1)/2))/4.,uv.y);
-        edge=texture(intermediateDistance,diagonal).r;
-        return texture(pilotIntermediate,diagonal);
-    }
-    vec2 atlas=vec2((uv.x+float(view/2-1))/3.,uv.y);
-    edge=texture(turnDistance,atlas).r;
-    return texture(pilotTurn,atlas);
+    if(closest<-.002) return vec4(0.);
+    float e=.0065;
+    vec3 dx=vec3(e,0.,0.), dy=vec3(0.,e,0.), dz=vec3(0.,0.,e);
+    vec3 slope=vec3(atSurface(point+dx)-atSurface(point-dx),
+                    atSurface(point+dy)-atSurface(point-dy),
+                    atSurface(point+dz)-atSurface(point-dz));
+    vec3 n=length(slope)>.0005 ? -normalize(slope) : eye;
+    float grazing=pow(1.-clamp(dot(n,eye),0.,1.),1.85);
+    vec3 light=normalize(vec3(-.48,-.41,-.66));
+    float face=max(0.,dot(n,light));
+    float penumbra=ramp(2.83,3.21,time)*(1.-ramp(3.76,4.05,time));
+    vec3 surface=fabric*(.77+.22*face)*(1.-.26*penumbra);
+    surface+=COPPER*grazing*(.085+.30*face)+GOLD*grazing*pow(face,3.)*.124;
+    return vec4(surface,smoothstep(-.002,-.00068,closest));
 }
 
-vec4 continuousTurn(vec2 p,vec2 center,float h,float bank,float phase,float t) {
+vec4 volumeTurn(vec2 p,vec2 center,float h,float bank,float phase) {
     vec2 local=rot(metric(p-center),-bank)/h;
-    vec2 domain=(local-vec2(-.69,-.53))/vec2(1.38,1.19);
-    if(!validUV(domain)) return vec4(0.);
-    vec4 warp=texture(orbitWarp,domain);
-    int primary=int(floor(phase))%8;
-    float k=fract(phase);
-    float blend=ease(k);
-
-    float wind=ramp(.12,.54,local.y);
-    vec2 airflow=vec2(.011*wind*sin(t*5.2-(local.y+.411)*9.),
-        .012*ramp(.17,.42,abs(local.x))*(1.-ramp(-.14,.14,local.y))*sin(t*5.0+local.x*8.1));
-    float edgeA, edgeB;
-    vec4 a=sampleView(warp.xy+airflow,primary,edgeA);
-    vec4 b=sampleView(warp.zw+airflow,(primary+1)%8,edgeB);
-    float equalEdge = edgeB-edgeA + .090*(2.*blend-1.);
-    float material = smoothstep(-.014,.014,equalEdge);
-    material = mix(blend,material,4.*blend*(1.-blend));
-    float amountA=a.a*(1.-material);
-    float amountB=b.a*material;
-    float coverage=amountA+amountB;
-    vec3 color=(a.rgb*amountA+b.rgb*amountB)/max(coverage,.001);
-    float distance=mix(edgeA,edgeB,blend)+.010*sin(PI*blend);
-    float falloff=.0017+.00062/h;
-    float silhouette=smoothstep(-falloff,falloff,distance);
-    float alpha=silhouette*smoothstep(.007,.20,coverage);
-
-    return vec4(color,alpha);
+    vec2 canvas=(local-vec2(-.69,-.53))/vec2(1.38,1.19);
+    if(!validUV(canvas)) return vec4(0.);
+    vec4 maps=texture(orbitReprojection,canvas);
+    vec2 uvA=vec2(maps.x/1.26+.5,1.-(maps.y+.465)/1.095);
+    vec2 uvB=vec2(maps.z/1.26+.5,1.-(maps.w+.465)/1.095);
+    vec4 a=validUV(uvA) ? texture(turnPaintA,uvA) : vec4(0.);
+    vec4 b=validUV(uvB) ? texture(turnPaintB,uvB) : vec4(0.);
+    float k=ease(fract(phase));
+    float va=a.a, vb=b.a;
+    float material=mix(k,smoothstep(.03,.97,k+.26*(vb-va)),4.*k*(1.-k));
+    float colorA=va*(1.-material), colorB=vb*material;
+    float coverage=colorA+colorB;
+    vec3 surface=(a.rgb*colorA+b.rgb*colorB)/max(coverage,.001);
+    float opacity=smoothstep(.036,.89,max(coverage,mix(va,vb,k)));
+    float angle=phase*PI*.25;
+    surface=mix(vec3(.18,.105,.065),surface,smoothstep(.04,.65,coverage));
+    vec4 body=volumetricSkin(local,surface,angle);
+    float volumeWeight=ramp(2.76,3.03,time)*(1.-ramp(3.87,4.13,time));
+    float solid=mix(opacity,body.a,volumeWeight);
+    vec3 paint=mix(surface*opacity,body.rgb*body.a,volumeWeight)/max(.001,solid);
+    return vec4(paint,solid);
 }
 
 vec3 backgroundArc(vec2 p,vec2 center,float radius,float flatten,float angle,float power,float t) {
@@ -300,6 +308,9 @@ vec4 passingRail(vec2 p,float t,float start,float span,float direction,float til
 
 vec3 stagedAction(vec2 p,float t) {
     vec3 shot=cameraCue(t);
+    float trackIn=ramp(2.56,2.77,t)*(1.-ramp(4.10,4.27,t));
+    float arcHeight=.612+.648*ramp(2.61,4.22,t);
+    shot.z=mix(shot.z,arcHeight,trackIn);
     float az=orbitPhase*PI*.25;
     float bank=.069*sin(az-.25);
     float incoming=ramp(3.90,4.57,t);
@@ -321,10 +332,18 @@ vec3 stagedAction(vec2 p,float t) {
     float raise=ramp(4.11,4.43,t);
     float shade=1.-.17*gauss(t-3.52,.33);
     vec4 actor;
-    if(orbitPhase<=0. || orbitPhase>=8.) {
+    float spin = ramp(2.65,2.88,t)*(1.-ramp(3.94,4.19,t));
+    if(spin<=0.) {
         actor=idlePose(p,shot.xy,shot.z,bank,raise,t);
     } else {
-        actor=continuousTurn(p,shot.xy,shot.z,bank,orbitPhase,t);
+        vec4 form=volumeTurn(p,shot.xy,shot.z,bank,orbitPhase);
+        if(spin>=1.) actor=form;
+        else {
+            vec4 cel=idlePose(p,shot.xy,shot.z,bank,raise,t);
+            float alpha=mix(cel.a,form.a,spin);
+            vec3 paint=mix(cel.rgb*cel.a,form.rgb*form.a,spin)/max(alpha,.001);
+            actor=vec4(paint,alpha);
+        }
     }
     c=mix(c,actor.rgb*shade,actor.a);
     c+=track(ray,cam,-.56,1.36,.39,t,true)*.71;

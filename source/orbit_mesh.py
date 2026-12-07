@@ -1,16 +1,11 @@
 """Periodic landmark motion and silhouette-aware inverse maps for the turn."""
 
-from dataclasses import dataclass
-from pathlib import Path
 
-import cv2
 import numpy as np
-from PIL import Image
 
 
 TURN_START = 2.67
 TURN_END = 4.14
-WARP_SIZE = 96
 MINIMUM = np.array((-.69, -.53), dtype=np.float64)
 MAXIMUM = np.array((.69, .66), dtype=np.float64)
 
@@ -126,13 +121,6 @@ def phase(second: float) -> float:
     return 8.0*progress/(1.0-shoulder)
 
 
-def spline(previous, a, b, after, fraction):
-    """Periodic Catmull-Rom positions with matching velocity at the view boundaries."""
-    u = fraction
-    return .5 * ((2*a) + (b-previous)*u + (2*previous-5*a+4*b-after)*u*u
-                  + (-previous+3*a-3*b+after)*u*u*u)
-
-
 def map_to_views(control, a, b, grid):
     """Evaluate a regularized inverse displacement field for both neighboring views."""
     width = .126
@@ -143,50 +131,3 @@ def map_to_views(control, a, b, grid):
     distance = np.sum((grid[:,None] - control[None,:])**2, axis=-1)
     projected = np.tile(grid, (1,2)) + np.exp(-distance/(2*width**2)) @ weights
     return projected.astype("f4")
-
-def distance_texture(context, file):
-    """Return a normalized signed distance field for the cel's actual alpha edge."""
-    with Image.open(file) as image:
-        image = image.convert("RGBA")
-        width, height = image.size
-        coverage = np.array(image.getchannel("A"))
-    binary = (coverage >= 126).astype("uint8")
-    front = cv2.distanceTransform(binary, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
-    outside = cv2.distanceTransform(1-binary, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
-    signed = np.clip((front-outside) / height, -.085, .085).astype("f4")
-    return context.texture((width,height), 1, signed.tobytes(), dtype="f4")
-
-
-@dataclass
-class TurnMesh:
-    texture: object
-
-    @classmethod
-    def prepare(cls, context, asset_dir: Path, texture_type):
-        shape = (WARP_SIZE,WARP_SIZE)
-        mesh = cls(context.texture(shape, 4, dtype="f4"))
-        mesh.texture.repeat_x = mesh.texture.repeat_y = False
-        mesh.texture.filter = (texture_type.LINEAR,texture_type.LINEAR)
-        axes = [np.linspace(lo,hi,WARP_SIZE) for lo,hi in zip(MINIMUM,MAXIMUM)]
-        mesh.grid = np.column_stack([a.ravel() for a in np.meshgrid(*axes)])
-        points = (LANDMARKS-PIVOTS[:,None,:]) * np.stack((ASPECTS,np.ones_like(ASPECTS)),axis=1)[:,None,:]
-        mesh.views = [np.concatenate((view,BORDER)) for view in points]
-        mesh.edges = []
-
-        for index, file in enumerate(("pilot-hover.png", "pilot-turn.png", "pilot-intermediate.png")):
-            field = distance_texture(context, asset_dir / file)
-            field.filter = (texture_type.LINEAR,texture_type.LINEAR)
-            field.repeat_x = field.repeat_y = False
-            field.use((8,9,11)[index])
-            mesh.edges.append(field)
-        mesh.texture.use(10)
-        return mesh
-
-    def update(self, value):
-        if not 0.0 < value < 8.0:
-            return
-        index = int(value)
-        a, b = self.views[index], self.views[(index+1) % 8]
-        target = spline(self.views[(index-1) % 8],a,b,self.views[(index+2) % 8],value-index)
-        field = map_to_views(target,a,b,self.grid)
-        self.texture.write(field.tobytes())
