@@ -11,7 +11,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 FPS = 48
-SECONDS = 7.8
+SECONDS = 9.85
 RATE = 48000
 
 
@@ -48,30 +48,39 @@ def soundtrack(path):
                 .094*np.sin(2*np.pi*fundamental*4.11*x))
         add(weight * (1-np.exp(-x*105)) * np.exp(-x*decay) * body, pan)
 
-    pad = np.sin(np.pi * np.clip(t/7.62, 0, 1))**1.3
-    for frequency, gain, pan in [(55,.087,-.08),(82.41,.056,.23),(110,.038,-.35),(164.81,.026,.48),(207.65,.020,-.50)]:
-        tone = np.sin(2*np.pi*frequency*t+.65*np.sin(t*(1.1+frequency*.006)))
-        add(gain*pad*tone, pan)
+    body = np.sin(np.pi * np.clip(t/9.65, 0, 1))**1.7
+    orbital = np.clip((t - 1.02) / 4.23, 0, 1)
+    for frequency, gain, pan in [(48.99,.11,-.08),(73.42,.063,.22),(97.99,.035,-.34),(146.83,.026,.48),(174.61,.017,-.48)]:
+        tone = np.sin(2*np.pi*frequency*t+.63*np.sin(t*(1.1+frequency*.008)))
+        add(gain*body*tone, pan)
 
-    hit(.09, 44, .24)
-    bell(.75, 659.25, .079, .38, 4.9)
-    sweep(.91, 1.58, .24, -1, 74)
-    hit(1.42, 46, .39)
-    bell(1.50, 329.63, .059, -.45, 1.7)
-    sweep(1.57, 2.41, .12, 1, 89)
-    sweep(2.62, 3.39, .083, -1, 118)
-    bell(3.38, 493.88, .047, -.3, 3.9)
-    sweep(3.20, 4.50, .28, 1, 143)
-    hit(4.51, 51, .32, -.19)
-    sweep(4.50, 5.38, .22, -1, 109)
-    hit(5.30, 53, .22)
-    bell(5.36, 440, .088, -.34, 2.2)
-    bell(5.54, 659.25, .065, .34, 2.1)
-    bell(5.93, 880, .077, .05, 2.6)
-    bell(6.19, 329.63, .055, -.2, 1.8)
-    sweep(5.75, 6.79, .09, 1, 78)
+    hit(.10,45,.20)
+    bell(.64,587.33,.071,.40,4.7)
+    sweep(.65,1.22,.23,-1,79)
+    hit(1.02,48,.32)
+    pan_orbit=.82*np.sin(orbital*2*np.pi)
+    band=(np.sin(2*np.pi*(28*t+7*np.sin(orbital*np.pi)))+.44*grain)
+    add(band*.094*np.sin(np.pi*orbital)**.9,pan_orbit)
+    sweep(1.45,2.31,.178,-1,102)
+    sweep(2.18,3.28,.153,1,98)
+    hit(3.03,41,.19)
+    sweep(3.12,4.19,.175,-1,82)
+    sweep(4.13,5.31,.238,1,113)
+    hit(5.28,37,.32,-.30)
+    bell(5.50,311.13,.056,-.29,2.6)
+    bell(5.86,466.16,.046,-.24,3.0)
+    sweep(5.53,7.25,.23,1,156)
+    spin=np.clip((t-6.15)/2.35,0,1)
+    fall=np.clip((8.43-t)/.48,0,1)
+    swirl=np.sin(2*np.pi*(48*t + 98*spin**2.3))
+    add(swirl*.19*np.sin(np.pi*spin)**.9*fall, .48*np.sin(spin*5*np.pi))
+    sweep(6.77,8.40,.28,-1,194)
+    hit(8.26,32,.37)
+    bell(8.64,392.,.034,.04,3.1)
+    bell(8.79,587.33,.041,-.28,2.5)
+    bell(9.03,783.99,.030,.26,2.2)
 
-    edge_fade = np.clip(t/.025, 0, 1) * np.clip((7.6-t)/.42, 0, 1)
+    edge_fade = np.clip(t/.025, 0, 1) * np.clip((9.76-t)/.48, 0, 1)
     mix *= edge_fade[:,None]
     mix *= .68 / np.max(np.abs(mix))
     with wave.open(str(path), "wb") as audio:
@@ -98,8 +107,17 @@ class Film:
         self.framebuffer.use()
         self.program["resolution"] = tuple(map(float,size))
         self.layers = []
-        for unit, name in enumerate(("portrait", "pilot", "eclipse", "palmShot")):
-            with Image.open(ROOT / "art" / (name + ".png")) as image:
+        layers = {
+            "portrait": "portrait",
+            "pilot": "pilot",
+            "pilotLeft": "pilot-left",
+            "pilotBack": "pilot-back",
+            "pilotRight": "pilot-right",
+            "eclipse": "eclipse",
+            "palmShot": "palmShot",
+        }
+        for unit, (name, asset) in enumerate(layers.items()):
+            with Image.open(ROOT / "art" / (asset + ".png")) as image:
                 image = image.convert("RGBA")
                 texture = self.context.texture(image.size, 4, image.tobytes())
             texture.repeat_x = False
@@ -116,14 +134,14 @@ class Film:
         return self.framebuffer.read(components=3, alignment=1)
 
     def review(self, folder):
-        times = (.70, 1.51, 2.26, 3.13, 4.26, 4.74, 5.89, 6.60)
+        times = (.62, 1.36, 2.20, 3.12, 4.12, 5.11, 5.84, 6.82, 7.65, 8.24)
         width, height = self.size
-        sheet = Image.new("RGB",(width*2, height*4),(4,4,7))
+        sheet = Image.new("RGB",(width*2, height*5),(4,4,7))
         for i, second in enumerate(times):
             frame = Image.frombytes("RGB", self.size, self.frame(second))
             frame = frame.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
             sheet.paste(frame, (i%2*width, i//2*height))
-        sheet.save(folder / "shots-final.jpg", quality=91)
+        sheet.save(folder / "orbit-shots.jpg", quality=91)
 
     def encode(self, ffmpeg, output, audio):
         cmd = [str(ffmpeg), "-n", "-hide_banner", "-loglevel", "error", "-f", "rawvideo",

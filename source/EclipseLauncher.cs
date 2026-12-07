@@ -97,8 +97,8 @@ internal static class EclipseLauncher
 
 internal sealed class EclipseWindow : Window
 {
-    private const double RevealAt = 5.88;
-    private const double HandoffAt = 7.43;
+    private const double RevealAt = 8.52;
+    private const double HandoffAt = 9.62;
     private readonly bool preview;
     private readonly MediaElement movie;
     private readonly DispatcherTimer timer;
@@ -107,7 +107,9 @@ internal sealed class EclipseWindow : Window
 
     private IntPtr host;
     private IntPtr client;
-    private IntPtr thumbnail;
+    private readonly IntPtr[] thumbnailSlices = new IntPtr[31];
+    private Native.PixelSize sourceSize;
+    private bool apertureReady;
     private bool mediaReady;
     private bool paused;
     private bool closing;
@@ -181,7 +183,7 @@ internal sealed class EclipseWindow : Window
         {
             timer.Stop();
             movie.Close();
-            ReleaseThumbnail();
+            ReleaseThumbnails();
         };
     }
 
@@ -222,24 +224,39 @@ internal sealed class EclipseWindow : Window
         }
         if (t < RevealAt || client == IntPtr.Zero) return;
 
-        if (thumbnail == IntPtr.Zero && !thumbnailUnavailable)
+        if (!apertureReady && !thumbnailUnavailable)
         {
-            if (Native.IsIconic(client)) Native.ShowWindow(client, 9);
-            int result = Native.DwmRegisterThumbnail(host, client, out thumbnail);
-            if (result == 0 && thumbnail != IntPtr.Zero)
-                EclipseLauncher.Log("Live Codex window linked to the aperture");
-            else
-            {
-                thumbnailUnavailable = true;
-                EclipseLauncher.Log("DWM preview unavailable 0x" + result.ToString("X8"));
-            }
+            apertureReady = RegisterAperture();
+            thumbnailUnavailable = !apertureReady;
+            EclipseLauncher.Log(apertureReady ? "Live Codex window linked to the circular reveal"
+                : "DWM circular reveal unavailable");
         }
-        if (thumbnail != IntPtr.Zero && !UpdatePreview(t))
+        if (apertureReady && !UpdatePreview(t))
         {
-            ReleaseThumbnail();
+            ReleaseThumbnails();
+            apertureReady = false;
             thumbnailUnavailable = true;
         }
-        if (t >= HandoffAt) Finish("Aperture opened");
+        if (t >= HandoffAt) Finish("Event horizon crossed");
+    }
+
+    private bool RegisterAperture()
+    {
+        if (Native.IsIconic(client)) Native.ShowWindow(client, 9);
+        for (int i = 0; i < thumbnailSlices.Length; i++)
+        {
+            if (Native.DwmRegisterThumbnail(host, client, out thumbnailSlices[i]) == 0
+                && thumbnailSlices[i] != IntPtr.Zero)
+                continue;
+            ReleaseThumbnails();
+            return false;
+        }
+        if (Native.DwmQueryThumbnailSourceSize(thumbnailSlices[0], out sourceSize) == 0 &&
+            sourceSize.Width > 0 && sourceSize.Height > 0)
+            return true;
+
+        ReleaseThumbnails();
+        return false;
     }
 
     private bool UpdatePreview(double time)
@@ -247,35 +264,48 @@ internal sealed class EclipseWindow : Window
         Native.PixelRect viewport;
         if (!Native.TryGetClientRect(host, out viewport) || viewport.Width <= 0 || viewport.Height <= 0)
             return false;
-        var relative = new Native.PixelRect(0, 0, viewport.Width, viewport.Height);
-        Native.PixelRect from = ApertureRect(relative);
-        Native.PixelRect to = Native.VisibleBounds(client, monitor).RelativeTo(monitor);
-        if (to.Width < 180 || to.Height < 110) to = relative;
-        double zoom = Smooth((time - RevealAt) / (HandoffAt - RevealAt));
-        byte opacity = (byte)Math.Round(255 * Smooth((time - RevealAt) / .38));
+        Native.PixelRect area = Native.VisibleBounds(client, monitor).RelativeTo(monitor);
+        if (area.Width < 180 || area.Height < 110)
+            area = new Native.PixelRect(0, 0, viewport.Width, viewport.Height);
 
-        var props = new Native.ThumbnailProperties
+        double cx = (area.Left + area.Right) * .5;
+        double cy = (area.Top + area.Bottom) * .5;
+        double farthest = Math.Sqrt(area.Width * (double)area.Width + area.Height * (double)area.Height) * .5;
+        double growth = Smooth((time - RevealAt) / (HandoffAt - RevealAt - .08));
+        double radius = farthest * growth * 1.11;
+        byte opacity = (byte)Math.Round(255 * Smooth((time - RevealAt) / .31));
+
+        for (int i = 0; i < thumbnailSlices.Length; i++)
         {
-            Flags = 1 | 4 | 8 | 16,
-            Destination = Native.PixelRect.Mix(from, to, zoom),
-            Opacity = opacity,
-            Visible = true,
-            ClientOnly = false
-        };
-        int result = Native.DwmUpdateThumbnailProperties(thumbnail, ref props);
-        if (result == 0) return true;
-        EclipseLauncher.Log("DWM preview update unavailable 0x" + result.ToString("X8"));
-        return false;
-    }
-
-    private static Native.PixelRect ApertureRect(Native.PixelRect window)
-    {
-        double height = Math.Min(window.Height, window.Width * 9.0 / 16);
-        double width = height * 16 / 9;
-        double cx = window.Width * .50;
-        double cy = window.Height * .50 + height * .007;
-        return new Native.PixelRect((int)(cx - width*.320), (int)(cy - height*.283),
-            (int)(cx + width*.320), (int)(cy + height*.283));
+            int top = area.Top + area.Height * i / thumbnailSlices.Length;
+            int bottom = area.Top + area.Height * (i + 1) / thumbnailSlices.Length;
+            double vertical = (top + bottom) * .5 - cy;
+            double extent = radius * radius - vertical * vertical;
+            var props = new Native.ThumbnailProperties { Flags = 8, Visible = false };
+            if (extent > 0 && opacity > 0)
+            {
+                double halfWidth = Math.Sqrt(extent);
+                int left = Math.Max(area.Left, (int)Math.Ceiling(cx - halfWidth));
+                int right = Math.Min(area.Right, (int)Math.Floor(cx + halfWidth));
+                if (right > left && bottom > top)
+                {
+                    props.Flags = 1 | 2 | 4 | 8 | 16;
+                    props.Destination = new Native.PixelRect(left, top, right, bottom);
+                    props.Source = new Native.PixelRect(
+                        (left - area.Left) * sourceSize.Width / area.Width,
+                        (top - area.Top) * sourceSize.Height / area.Height,
+                        (right - area.Left) * sourceSize.Width / area.Width,
+                        (bottom - area.Top) * sourceSize.Height / area.Height);
+                    props.Opacity = opacity;
+                    props.Visible = true;
+                }
+            }
+            int result = Native.DwmUpdateThumbnailProperties(thumbnailSlices[i], ref props);
+            if (result == 0) continue;
+            EclipseLauncher.Log("DWM aperture update unavailable 0x" + result.ToString("X8"));
+            return false;
+        }
+        return true;
     }
 
     private static double Smooth(double x)
@@ -284,11 +314,14 @@ internal sealed class EclipseWindow : Window
         return x * x * (3 - 2*x);
     }
 
-    private void ReleaseThumbnail()
+    private void ReleaseThumbnails()
     {
-        if (thumbnail == IntPtr.Zero) return;
-        Native.DwmUnregisterThumbnail(thumbnail);
-        thumbnail = IntPtr.Zero;
+        for (int i = 0; i < thumbnailSlices.Length; i++)
+        {
+            if (thumbnailSlices[i] == IntPtr.Zero) continue;
+            Native.DwmUnregisterThumbnail(thumbnailSlices[i]);
+            thumbnailSlices[i] = IntPtr.Zero;
+        }
     }
 
     private void Finish(string reason)
@@ -304,10 +337,17 @@ internal sealed class EclipseWindow : Window
             {
                 if (Native.IsIconic(client)) Native.ShowWindow(client, 9);
                 bool activated = Native.ActivateWindow(client);
+                Hide();
+                if (!activated)
+                {
+                    // MSIX activation forwards the launch to the running instance when Windows denies direct focus.
+                    EclipseLauncher.Activate();
+                    activated = Native.ActivateWindow(client);
+                }
                 EclipseLauncher.Log(activated ? "Real Codex window activated" : "Codex window revealed");
             }
         }
-        Hide();
+        if (IsVisible) Hide();
         Close();
     }
 }
@@ -343,6 +383,12 @@ internal static class Native
         {
             return (int)Math.Round(a + (b-a)*progress);
         }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct PixelSize
+    {
+        internal int Width, Height;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -429,6 +475,8 @@ internal static class Native
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr window, IntPtr above, int x, int y, int width, int height, uint flags);
     [DllImport("dwmapi.dll")] internal static extern int DwmRegisterThumbnail(IntPtr target, IntPtr source, out IntPtr thumbnail);
+    [DllImport("dwmapi.dll")]
+    internal static extern int DwmQueryThumbnailSourceSize(IntPtr thumbnail, out PixelSize size);
     [DllImport("dwmapi.dll")] internal static extern int DwmUnregisterThumbnail(IntPtr thumbnail);
     [DllImport("dwmapi.dll")]
     internal static extern int DwmUpdateThumbnailProperties(IntPtr thumbnail, ref ThumbnailProperties properties);
