@@ -1,0 +1,7 @@
+/CodexEclipse.exe
+/launcher.log
+__pycache__/
+*.pyc
+/.venv/
+/work/
+/dist/
