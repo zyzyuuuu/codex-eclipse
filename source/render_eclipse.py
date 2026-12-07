@@ -49,7 +49,7 @@ def soundtrack(path):
         add(weight * (1-np.exp(-x*105)) * np.exp(-x*decay) * body, pan)
 
     body = np.sin(np.pi * np.clip(t/9.65, 0, 1))**1.7
-    orbital = np.clip((t - 1.02) / 4.23, 0, 1)
+    flight = np.clip((t - 1.02) / 4.23, 0, 1)
     for frequency, gain, pan in [(48.99,.11,-.08),(73.42,.063,.22),(97.99,.035,-.34),(146.83,.026,.48),(174.61,.017,-.48)]:
         tone = np.sin(2*np.pi*frequency*t+.63*np.sin(t*(1.1+frequency*.008)))
         add(gain*body*tone, pan)
@@ -58,14 +58,14 @@ def soundtrack(path):
     bell(.64,587.33,.071,.40,4.7)
     sweep(.65,1.22,.23,-1,79)
     hit(1.02,48,.32)
-    pan_orbit=.82*np.sin(orbital*2*np.pi)
-    band=(np.sin(2*np.pi*(28*t+7*np.sin(orbital*np.pi)))+.44*grain)
-    add(band*.094*np.sin(np.pi*orbital)**.9,pan_orbit)
-    sweep(1.45,2.31,.178,-1,102)
-    sweep(2.18,3.28,.153,1,98)
-    hit(3.03,41,.19)
-    sweep(3.12,4.19,.175,-1,82)
-    sweep(4.13,5.31,.238,1,113)
+    pan_flight = .72*np.sin(flight*1.50*np.pi - .35)
+    band=(np.sin(2*np.pi*(28*t+7*np.sin(flight*np.pi)))+.44*grain)
+    add(band*.094*np.sin(np.pi*flight)**.9,pan_flight)
+    sweep(1.56,2.50,.166,1,109)
+    sweep(2.34,3.59,.27,-1,94)
+    hit(3.47,40,.245,-.17)
+    sweep(3.29,4.26,.17,-1,78)
+    sweep(4.36,5.29,.183,1,121)
     hit(5.28,37,.32,-.30)
     bell(5.50,311.13,.056,-.29,2.6)
     bell(5.86,466.16,.046,-.24,3.0)
@@ -109,10 +109,7 @@ class Film:
         self.layers = []
         layers = {
             "portrait": "portrait",
-            "pilot": "pilot",
-            "pilotLeft": "pilot-left",
-            "pilotBack": "pilot-back",
-            "pilotRight": "pilot-right",
+            "pilotDive": "pilot-dive",
             "eclipse": "eclipse",
             "palmShot": "palmShot",
         }
@@ -134,14 +131,14 @@ class Film:
         return self.framebuffer.read(components=3, alignment=1)
 
     def review(self, folder):
-        times = (.62, 1.36, 2.20, 3.12, 4.12, 5.11, 5.84, 6.82, 7.65, 8.24)
+        times = (1.24, 1.74, 2.25, 2.78, 3.19, 3.43, 3.68, 4.09, 4.71, 5.20)
         width, height = self.size
         sheet = Image.new("RGB",(width*2, height*5),(4,4,7))
         for i, second in enumerate(times):
             frame = Image.frombytes("RGB", self.size, self.frame(second))
             frame = frame.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
             sheet.paste(frame, (i%2*width, i//2*height))
-        sheet.save(folder / "orbit-shots.jpg", quality=91)
+        sheet.save(folder / "flight-shots.jpg", quality=91)
 
     def encode(self, ffmpeg, output, audio):
         cmd = [str(ffmpeg), "-n", "-hide_banner", "-loglevel", "error", "-f", "rawvideo",

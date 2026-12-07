@@ -3,10 +3,7 @@
 uniform vec2 resolution;
 uniform float time;
 uniform sampler2D portrait;
-uniform sampler2D pilot;
-uniform sampler2D pilotLeft;
-uniform sampler2D pilotBack;
-uniform sampler2D pilotRight;
+uniform sampler2D pilotDive;
 uniform sampler2D eclipse;
 uniform sampler2D palmShot;
 out vec4 outputColor;
@@ -66,17 +63,6 @@ struct Camera {
     float zoom;
 };
 
-Camera orbitCamera(float az,float t) {
-    float banking=.10*sin(az-.44);
-    float distance=3.65+.22*cos(az-.7)-.27*ramp(4.41,5.37,t);
-    vec3 eye=vec3(sin(az)*distance,.82+.69*sin(az*.5+.24),cos(az)*distance);
-    vec3 ahead=normalize(vec3(0.,-.04,0.)-eye);
-    vec3 side=normalize(cross(ahead,vec3(0.,1.,0.)));
-    vec3 up=cross(side,ahead);
-    return Camera(eye,ahead,cos(banking)*side+sin(banking)*up,
-        -sin(banking)*side+cos(banking)*up,1.54);
-}
-
 vec3 rayFor(vec2 p,Camera camera) {
     vec2 d=metric(p-.5);
     return normalize(camera.ahead*camera.zoom+camera.right*d.x-camera.up*d.y);
@@ -131,68 +117,162 @@ vec3 debris(vec2 p,Camera cam,float t,bool front) {
     return c;
 }
 
-vec2 torsoAnchor(int view) {
-    if(view==1) return vec2(.316,.423);
-    if(view==2) return vec2(.510,.430);
-    if(view==3) return vec2(.646,.409);
-    return vec2(.515,.445);
+vec3 pilotPath(float t) {
+    float glide=ramp(1.14,4.55,t);
+    float dive=ramp(2.36,3.74,t)*(1.-ramp(4.08,4.91,t));
+    return vec3(.63-1.16*glide+.17*sin(t*1.24), .68-.55*glide-.48*dive,
+        .61+.52*glide);
 }
 
-vec4 pose(vec2 p,vec2 center,float height,float bank,int view,float yawOffset,float t) {
-    vec2 v=rot(metric(p-center),-bank);
-    vec2 uv=v/vec2(height*.918,height) + torsoAnchor(view);
-    float wing=ramp(.20,.47,abs(uv.x-.49))*(1.-ramp(.47,.86,uv.y));
-    float cloth=ramp(.47,.94,uv.y);
-    uv.x+=.033*yawOffset*(uv.y-.38)+(.016*cloth+.006*wing)*sin(t*3.7-uv.y*5.);
-    uv.y+=.021*wing*sin(t*3.6 + uv.x*5.) + .013*yawOffset*(uv.x-.52);
-    if(!validUV(uv)) return vec4(0.);
-    if(view==1) return texture(pilotLeft,uv);
-    if(view==2) return texture(pilotBack,uv);
-    if(view==3) return texture(pilotRight,uv);
-    return texture(pilot,uv);
+Camera flightCamera(float t,vec3 pilotPosition) {
+    float travel=ramp(.98,4.65,t);
+    float duck=ramp(2.46,3.51,t)*(1.-ramp(3.77,4.74,t));
+    float roll=.27*ramp(1.77,2.94,t)-.40*ramp(2.99,3.91,t)+.13*ramp(4.07,5.17,t);
+    float pulse=gauss(t-3.38,.28);
+    vec3 eye=vec3(-1.19+1.13*travel+.29*sin(PI*travel),
+        .86-.53*travel-.80*duck, 7.82-5.04*travel);
+    vec3 point=mix(vec3(.02,.32,.15),pilotPosition-vec3(.23,.10,0.),ramp(1.47,4.20,t));
+    point+=vec3(.04*sin(t*26.),.039*cos(t*23.),0.)*pulse;
+    vec3 aim=normalize(point-eye);
+    vec3 right=normalize(cross(aim,vec3(0.,1.,0.)));
+    vec3 up=cross(right,aim);
+    return Camera(eye,aim,cos(roll)*right+sin(roll)*up,-sin(roll)*right+cos(roll)*up,1.53);
 }
 
-vec3 orbitShot(vec2 p,float t) {
-    float f=clamp((t-1.02)/(5.25-1.02),0.,1.);
-    float az=TAU*mix(f,ease(f),.34);
-    float stepAz=az/TAU*4.;
-    int sector=int(floor(stepAz))%4;
-    float phase=fract(stepAz);
-    float bank=.095*sin(az+.5)-.065*ramp(4.62,5.29,t);
-    Camera cam=orbitCamera(az,t);
+vec2 rotateArt(vec2 uv,vec2 hinge,float angle) {
+    vec2 pixels=(uv-hinge)*vec2(1.5,1.);
+    return hinge + rot(pixels,angle)/vec2(1.5,1.);
+}
+
+vec4 flyPose(vec2 p,vec2 center,float height,float roll,float t) {
+    vec2 span=vec2(height*1.5,height);
+    vec2 uv=rot(metric(p-center),-roll)/span+vec2(.323,.566);
+    float strain=ramp(2.26,3.34,t)*(1.-ramp(3.63,4.29,t));
+    float recover=ramp(3.51,4.87,t);
+    float stroke=sin((t-1.0)*4.5);
+    float wingNear=ramp(.38,.73,uv.x)*(1.-ramp(.42,.51,uv.y));
+    float wingFar=(1.-ramp(.42,.61,uv.x))*(1.-ramp(.22,.33,uv.y));
+    vec2 right=rotateArt(uv,vec2(.406,.415),
+        (.18*stroke+.28*strain-.095*recover)*wingNear);
+    vec2 left=rotateArt(right,vec2(.224,.236),
+        (-.15*stroke-.13*strain+.074*recover)*wingFar);
+
+    float cloth=ramp(.46,.83,uv.x)*ramp(.43,.59,uv.y)*(1.-ramp(.70,.89,uv.y));
+    float tail=ramp(.59,.91,uv.x)*ramp(.63,.79,uv.y);
+    left.y+=cloth*(.053*sin(6.7*t+uv.x*8.5)-.067*strain);
+    left.y+=tail*.061*sin(4.2*t-uv.x*6.);
+    float hand=(1.-ramp(.20,.32,uv.x))*ramp(.386,.49,uv.y)*(1.-ramp(.77,.86,uv.y));
+    float tuck=(.21+.31*strain)*(1.-recover);
+    vec2 posed=rotateArt(left,vec2(.279,.545),-tuck*hand);
+    posed.x-=hand*(.036+.034*strain)*(1.-recover);
+    float trailingLeg=ramp(.49,.67,uv.x)*ramp(.68,.82,uv.y);
+    posed=rotateArt(posed,vec2(.458,.659),(.20*strain-.098*recover)*trailingLeg);
+    if(!validUV(posed)) return vec4(0.);
+    vec4 painted=texture(pilotDive,posed);
+    float passing=ramp(3.27,3.53,t)*(1.-ramp(3.73,4.03,t));
+    float outerWing=ramp(.52,.76,posed.x)*(1.-ramp(.39,.47,posed.y));
+    painted.a*=1.-passing*outerWing*.83;
+    return painted;
+}
+
+vec3 gate(vec3 ray,Camera cam,float z,float radius,float tilt,float phase) {
+    if(cam.eye.z<=z || ray.z>-.01) return vec3(0.);
+    float depth=(z-cam.eye.z)/ray.z;
+    if(depth>.0 && depth<.065) return vec3(0.);
+    vec3 hit=cam.eye+ray*depth;
+    vec2 xy=rot(hit.xy-vec2(-.18,.23),tilt);
+    xy.y/=.76;
+    float a=atan(xy.y,xy.x), d=length(xy)-radius;
+    float facet=fract((a+phase)*12./TAU);
+    float section=ramp(.02,.055,facet)*(1.-ramp(.88,.95,facet));
+    float shift=.22+.78*pow(max(0.,cos(a-.32-time*1.1)),3.);
+    vec3 base=vec3(.086,.045,.035)*line(d,.062)*section;
+    base+=GOLD*line(d-.041,.008)*shift*section;
+    base+=COPPER*line(d+.043,.011)*(.45+.4*shift)*section;
+    base+=COPPER*gauss(d,.089)*(.072+.28*shift);
+    base+=WHITE*line(sin(a*55.),.13)*line(d+.077,.018)*.28*section;
+    return base;
+}
+
+vec3 sparksInDepth(vec2 p,Camera cam,float t) {
+    vec3 c=vec3(0.);
+    for(int i=0;i<21;i++) {
+        float id=float(i);
+        float s=hash(vec2(id,50.2));
+        float theta=id*2.39996+t*(.12+s*.12);
+        float radius=1.12+.74*s;
+        vec3 where=vec3(radius*cos(theta)-.29,radius*sin(theta)*.72+.13,1.47+5.*hash(vec2(id,21.5)));
+        vec3 point=projectPoint(where,cam);
+        if(point.z<.26 || point.z>5.4) continue;
+        float size=(.012+.065*s)*cam.zoom/point.z;
+        vec2 q=rot(metric(p-point.xy),theta-t*.67)/size;
+        float facets=abs(q.x+.4*q.y)*.79+abs(q.y)*1.28;
+        float silhouette=1.-smoothstep(.96,1.06,facets);
+        float gleam=line(facets-1.,.17)*(.38+.52*s);
+        vec3 side=mix(vec3(.074,.045,.040),vec3(.56,.27,.117),ramp(-.58,.50,q.x));
+        c+=(side*silhouette+GOLD*gleam+COPPER*gauss(facets,1.55)*.12)*ramp(.25,.76,point.z);
+    }
+    return c;
+}
+
+vec4 passingWing(vec2 p,float t) {
+    float pass=clamp((t-3.08)/1.01,0.,1.);
+    float q=ramp(.0,1.,pass);
+    float visible=ramp(.12,.28,pass)*(1.-ramp(.67,.96,pass));
+    vec2 center=mix(vec2(1.19,.15),vec2(-.35,.85),q);
+    float scale=mix(.66,2.53,ramp(.0,.78,pass));
+    vec2 region=rot(metric(p-center),.42-.72*q)/vec2(scale*1.5,scale)+vec2(.72,.28);
+    float crop=ramp(.458,.554,region.x)*(1.-ramp(.442,.485,region.y));
+    if(!validUV(region) || crop<=0. || visible<=0.) return vec4(0.);
+    vec4 wing=texture(pilotDive,region);
+    vec3 ink=wing.rgb*vec3(.28,.22,.19)+COPPER*wing.rgb*.16;
+    return vec4(ink,wing.a*crop*visible);
+}
+
+vec3 flightShot(vec2 p,float t) {
+    float travel=ramp(.98,4.65,t);
+    float align=ramp(4.62,5.28,t);
+    vec3 actor=pilotPath(t);
+    Camera cam=flightCamera(t,actor);
     vec3 ray=rayFor(p,cam);
 
-    vec2 back=rot(metric(p-.5), .069*sin(az-.35)) / vec2(ASPECT,1.);
-    back=back/(1.17+.10*sin(az*.5)) + vec2(.482+.073*sin(az+.44),.485+.030*cos(az));
-    vec3 c=texture(eclipse,back).rgb*(.72+.12*cos(az+.24));
-    c+=dust(p,t,26.)*.27 + dust(p+vec2(.23,.05),t*.45,12.)*.32;
+    float skyRoll=.105*sin(2.5*PI*travel);
+    vec2 bg=rot(metric(p-.5),skyRoll)/vec2(ASPECT,1.);
+    bg=bg/(1.14+.15*travel) + vec2(.47+.089*sin(PI*travel),.473-.05*travel);
+    vec3 c=texture(eclipse,bg).rgb*(.81-.15*travel);
+    c+=dust(p,t,27.)*.29 + dust(p+vec2(.23,.05),t*.54,12.)*.25;
     c+=track(ray,cam,-.64,1.34,.2,t,false)+track(ray,cam,.57,1.17,-.45,t,false);
-    c+=debris(p,cam,t,false);
+    c+=gate(ray,cam,.85,1.09,-.24,.12)*.73;
+    c+=debris(p,cam,t,false)*.63;
 
-    vec2 hero=vec2(.518+.028*sin(az+.58),.476+.019*sin(az*1.17-.35));
-    float height=mix(.93,.761,ramp(1.0,1.71,t))+.096*ramp(4.45,5.31,t)+.027*sin(az-.42);
-    float flip=.5 + (p.x-.51)*.27 + (p.y-.5)*.08;
-    float morph=ramp(flip-.097,flip+.097,phase);
-    vec4 u=pose(p,hero,height,bank,sector,phase,t);
-    vec4 v=pose(p,hero,height,bank,(sector+1)%4,phase-1.,t);
-    vec3 stageLight=vec3(1.04,.98,.91)*(1.03-.15*sin(az/2.));
-    vec3 before=mix(c,u.rgb*stageLight,u.a);
-    vec3 after=mix(c,v.rgb*stageLight,v.a);
-    c=mix(before,after,morph);
+    vec3 head=projectPoint(actor,cam);
+    vec2 center=head.xy;
+    float height=clamp(1.90/head.z,.28,.90);
+    float bank=.11-.58*ramp(1.72,3.09,t)+.55*ramp(3.38,4.73,t);
+    float closeBank=ramp(4.31,5.18,t);
+    height=mix(height,1.03,closeBank);
+    vec2 anchor=vec2(.323,.566);
+    vec2 handDelta=rot((vec2(.125,.599)-anchor)*vec2(height*1.50,height),bank)/vec2(ASPECT,1.);
+    center=mix(center,vec2(.251,.545)-handDelta,align);
+    vec4 pilot=flyPose(p,center,height,bank,t);
+    float sunlight=.85+.26*ramp(3.46,4.36,t);
+    c=mix(c,pilot.rgb*vec3(1.07,.98,.89)*sunlight,pilot.a);
 
-    c+=track(ray,cam,-.64,1.34,.2,t,true)+track(ray,cam,.57,1.17,-.45,t,true);
-    c+=debris(p,cam,t,true);
-    // A close ridge slides across frame as the camera rounds the long wings.
-    float wingPass=gauss(phase-.5,.087);
-    float tilt=rot(metric(p-vec2(.50,.46)),-.42+.10*cos(az)).x;
-    float edge=tilt-(.58-(phase-.31)*3.05);
-    float wingShadow=gauss(edge,.43)*wingPass;
-    c*=1.-.62*wingShadow;
-    c+=COPPER*gauss(edge-.22,.012)*wingPass*(.12+.19*gauss(p.y-.44,.36));
-    float signal=ramp(4.53,5.22,t);
-    vec2 palm=hero + rot((vec2(.198,.285)-torsoAnchor(0))*vec2(height*.918,height),bank)/vec2(ASPECT,1.);
-    c+=GOLD*flare(p,palm,.34)*signal*.67;
-    c+=COPPER*gauss(length(metric(p-palm)),.093)*signal*.58;
+    c+=track(ray,cam,-.64,1.34,.2,t,true)*.82;
+    c+=gate(ray,cam,4.43,1.03,.30,-.10);
+    c+=gate(ray,cam,5.67,1.02,-.12,.08)*.67;
+    c+=sparksInDepth(p,cam,t)*(.86-.47*align);
+
+    vec4 wing=passingWing(p,t);
+    c=mix(c,wing.rgb,wing.a);
+    float streak=gauss(t-3.47,.30);
+    float distance=length(metric(p-vec2(.53,.48)));
+    c+=COPPER*streak*ramp(.31,1.04,distance)*.22*dust(p,t*2.,8.);
+
+    float ignition=ramp(4.49,5.26,t);
+    vec2 palm=center+handDelta;
+    c+=GOLD*flare(p,palm,.34)*ignition*.68;
+    c+=COPPER*gauss(length(metric(p-palm)),.071)*ignition*.36;
     return c;
 }
 
@@ -268,13 +348,11 @@ void main() {
         if(t>.81) {
             float shutter=ramp(.81,1.15,t);
             float edge=shutter*1.45-.24-dot(p,vec2(.54,.47));
-            c=mix(c,orbitShot(p,t),ramp(-.04,.04,edge));
+            c=mix(c,flightShot(p,t),ramp(-.04,.04,edge));
             c+=COPPER*gauss(edge,.052)*gauss(t-.98,.15)*.28;
         }
     } else if(t<5.28) {
-        float follow=ramp(4.82,5.28,t);
-        vec2 closePoint=vec2(.391,.352) + (p-vec2(.251,.543))/(1.+.82*follow);
-        c=orbitShot(mix(p,closePoint,follow),t);
+        c=flightShot(p,t);
     } else {
         c=gravityShot(p,t);
     }
