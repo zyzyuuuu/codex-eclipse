@@ -97,8 +97,8 @@ internal static class EclipseLauncher
 
 internal sealed class EclipseWindow : Window
 {
-    private const double RevealAt = 8.52;
-    private const double HandoffAt = 9.62;
+    private const double RevealSeconds = .78;
+    private const double WindowWaitSeconds = 5;
     private readonly bool preview;
     private readonly MediaElement movie;
     private readonly DispatcherTimer timer;
@@ -111,11 +111,10 @@ internal sealed class EclipseWindow : Window
     private Native.PixelSize sourceSize;
     private bool apertureReady;
     private bool mediaReady;
-    private bool paused;
     private bool closing;
-    private bool thumbnailUnavailable;
     private double nextProbe;
-    private double waitStartedAt;
+    private double filmEndedAt = -1;
+    private double revealStartedAt;
 
     internal EclipseWindow(string file, bool preview)
     {
@@ -173,7 +172,19 @@ internal sealed class EclipseWindow : Window
             Native.ActivateWindow(host);
             EclipseLauncher.Log("Media ready " + movie.NaturalVideoWidth + "x" + movie.NaturalVideoHeight);
         };
-        movie.MediaEnded += delegate { Finish("Film complete"); };
+        movie.MediaEnded += delegate
+        {
+            if (preview)
+            {
+                Finish("Film complete");
+                return;
+            }
+
+            // Use the actual end of the film so the reveal starts after the last shot.
+            filmEndedAt = elapsed.Elapsed.TotalSeconds;
+            movie.Visibility = Visibility.Hidden;
+            EclipseLauncher.Log("Film complete; starting real window handoff");
+        };
         movie.MediaFailed += delegate(object sender, ExceptionRoutedEventArgs args)
         {
             EclipseLauncher.Log("Cannot play film: " + args.ErrorException.Message);
@@ -197,47 +208,44 @@ internal sealed class EclipseWindow : Window
             return;
         }
 
-        double t = movie.Position.TotalSeconds;
         if (preview) return;
-        if (clock >= nextProbe && (client == IntPtr.Zero || !Native.IsWindow(client)))
+        if (client != IntPtr.Zero && !Native.IsWindow(client))
+        {
+            client = IntPtr.Zero;
+            ReleaseThumbnails();
+            apertureReady = false;
+        }
+        if (clock >= nextProbe && client == IntPtr.Zero)
         {
             nextProbe = clock + .21;
             client = Native.FindCodex();
         }
 
-        if (t >= RevealAt && client == IntPtr.Zero)
+        if (filmEndedAt < 0) return;
+        if (client == IntPtr.Zero)
         {
-            if (!paused)
-            {
-                movie.Pause();
-                waitStartedAt = clock;
-                paused = true;
-                EclipseLauncher.Log("Waiting for the real window");
-            }
-            if (clock - waitStartedAt > 5) Finish("Window wait timed out");
+            if (clock - filmEndedAt >= WindowWaitSeconds) Finish("Window wait timed out");
             return;
         }
-        if (paused)
+        if (!apertureReady)
         {
-            paused = false;
-            movie.Play();
+            if (!RegisterAperture())
+            {
+                Finish("DWM circular reveal unavailable");
+                return;
+            }
+            apertureReady = true;
+            revealStartedAt = elapsed.Elapsed.TotalSeconds;
+            EclipseLauncher.Log("Live Codex window linked to the circular reveal");
+            return;
         }
-        if (t < RevealAt || client == IntPtr.Zero) return;
-
-        if (!apertureReady && !thumbnailUnavailable)
+        double revealTime = clock - revealStartedAt;
+        if (!UpdatePreview(revealTime))
         {
-            apertureReady = RegisterAperture();
-            thumbnailUnavailable = !apertureReady;
-            EclipseLauncher.Log(apertureReady ? "Live Codex window linked to the circular reveal"
-                : "DWM circular reveal unavailable");
+            Finish("DWM circular reveal interrupted");
+            return;
         }
-        if (apertureReady && !UpdatePreview(t))
-        {
-            ReleaseThumbnails();
-            apertureReady = false;
-            thumbnailUnavailable = true;
-        }
-        if (t >= HandoffAt) Finish("Event horizon crossed");
+        if (revealTime >= RevealSeconds) Finish("Event horizon crossed");
     }
 
     private bool RegisterAperture()
@@ -271,9 +279,9 @@ internal sealed class EclipseWindow : Window
         double cx = (area.Left + area.Right) * .5;
         double cy = (area.Top + area.Bottom) * .5;
         double farthest = Math.Sqrt(area.Width * (double)area.Width + area.Height * (double)area.Height) * .5;
-        double growth = Smooth((time - RevealAt) / (HandoffAt - RevealAt - .08));
+        double growth = Smooth(time / (RevealSeconds - .08));
         double radius = farthest * growth * 1.11;
-        byte opacity = (byte)Math.Round(255 * Smooth((time - RevealAt) / .31));
+        byte opacity = (byte)Math.Round(255 * Smooth(time / .25));
 
         for (int i = 0; i < thumbnailSlices.Length; i++)
         {
