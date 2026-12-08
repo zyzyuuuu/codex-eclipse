@@ -1,8 +1,8 @@
 # Codex 日蚀
 
-一段 Windows Codex 启动动画。v1.6.2 使用即梦 Seedance 2.0 生成的冰蓝片头，成片 10 秒，分辨率 1280×720，帧率 48 FPS。龙裔飞行员睁眼后的绕身段保留原片节奏，原帧之间最多插入一帧。片尾重新制作约五秒的连续推进，直到黑洞吞没画面，真实的 Codex 窗口随后从圆形视界中出现。
+一段 Windows Codex 启动动画。v1.6.3 使用即梦 Seedance 2.0 生成的冰蓝片头，成片 10 秒，分辨率 1280×720，帧率 48 FPS。龙裔飞行员睁眼后的绕身段保留原片节奏。片尾的黑洞先在掌心上方长大，吸积盘上的光带绕转，近处的碎晶擦过镜头。镜头推进并穿过视界后，真实的 Codex 窗口从黑场中展开。
 
-![转身片段预览](art/preview.gif)
+![掌心黑洞和视界穿越预览](art/preview.gif)
 
 [查看完整片头 MP4](https://github.com/zyzyuuuu/codex-eclipse/raw/refs/heads/main/eclipse-intro.mp4)
 
